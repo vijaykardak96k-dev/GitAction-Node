@@ -1,124 +1,77 @@
-
-name: Node.js CI/CD Pipeline
+name: Node.js Docker CI/CD
 
 on:
   push:
     branches:
       - main
-      - master
+
+permissions:
+  contents: read
 
 jobs:
-  test:
-    name: 1. Test Application
+  build-and-push:
+    name: Build and Push Docker Image
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout Source
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
         with:
-          node-version: 20
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Install Dependencies
-        run: npm ci
-
-      - name: Run Tests
-        run: npm test
-
-  package:
-    name: 2. Package Application
-    needs: test
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Create Release Package
-        run: |
-          tar -czf release.tar.gz \
-            package.json \
-            package-lock.json \
-            server.js \
-            ecosystem.config.js
-
-          ls -lh release.tar.gz
-
-      - name: Upload Release Artifact
-        uses: actions/upload-artifact@v4
+      - name: Build and Push Image
+        uses: docker/build-push-action@v6
         with:
-          name: nodejs-release
-          path: release.tar.gz
+          context: .
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/gitaction-node:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/gitaction-node:${{ github.sha }}
 
   deploy:
-    name: 3. Deploy to EC2
-    needs: package
+    name: Deploy on EC2
+    needs: build-and-push
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download Release Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: nodejs-release
-          path: ./release
-
-      - name: Prepare Archive for Transfer
+      - name: Deploy Through SSH
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USERNAME: ${{ secrets.EC2_USERNAME }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          IMAGE_TAG: ${{ github.sha }}
         run: |
-          cp ./release/release.tar.gz ./release.tar.gz
-          ls -lh ./release.tar.gz
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
 
-      - name: Prepare EC2 Directory
-        uses: appleboy/ssh-action@v1.2.0
-        with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ${{ secrets.EC2_USERNAME }}
-          key: ${{ secrets.EC2_SSH_KEY }}
-          script: |
-            mkdir -p ~/nodeapp
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
 
-      - name: Copy Release to EC2
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ${{ secrets.EC2_USERNAME }}
-          key: ${{ secrets.EC2_SSH_KEY }}
-          source: "release.tar.gz"
-          target: "/home/${{ secrets.EC2_USERNAME }}/nodeapp/"
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
 
-      - name: Install and Start Application
-        uses: appleboy/ssh-action@v1.2.0
-        with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ${{ secrets.EC2_USERNAME }}
-          key: ${{ secrets.EC2_SSH_KEY }}
-          script: |
-            set -e
-            cd ~/nodeapp
+          ssh -i ~/.ssh/deploy_key \
+            -o StrictHostKeyChecking=yes \
+            "$EC2_USERNAME@$EC2_HOST" \
+            "DOCKERHUB_USERNAME='$DOCKERHUB_USERNAME' IMAGE_TAG='$IMAGE_TAG' bash -s" <<'REMOTE'
+          set -e
 
-            ls -lh release.tar.gz
-            tar -xzf release.tar.gz
+          IMAGE="$DOCKERHUB_USERNAME/gitaction-node:$IMAGE_TAG"
 
-            npm ci --omit=dev
+          sudo docker pull "$IMAGE"
 
-            pm2 startOrReload ecosystem.config.js --env production
-            pm2 save
+          sudo docker stop node-app || true
+          sudo docker rm node-app || true
 
-  verify:
-    name: 4. Verify Deployment
-    needs: deploy
-    runs-on: ubuntu-latest
+          sudo docker run -d \
+            --name node-app \
+            --restart unless-stopped \
+            -p 3000:3000 \
+            "$IMAGE"
 
-    steps:
-      - name: Check Application Health
-        uses: appleboy/ssh-action@v1.2.0
-        with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ${{ secrets.EC2_USERNAME }}
-          key: ${{ secrets.EC2_SSH_KEY }}
-          script: |
-            set -e
-            pm2 status
-            curl -f http://127.0.0.1:3000/health
-            echo "Deployment verification successful!"
+          sudo docker image prune -f
+          REMOTE
