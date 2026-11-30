@@ -12,130 +12,343 @@ const html = `
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
-body {
-  font-family: Arial, sans-serif;
-  background: #0b1120;
-  color: #e5e7eb;
-  padding: 35px 18px;
+:root {
+  --bg-base: #070b14;
+  --bg-card: rgba(17, 25, 40, 0.85);
+  --bg-card-hover: rgba(23, 34, 54, 0.95);
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --border-glow: rgba(56, 189, 248, 0.45);
+  --text-main: #f1f5f9;
+  --text-muted: #94a3b8;
+  --accent-sky: #38bdf8;
+  --accent-emerald: #10b981;
 }
 
-.container { max-width: 1050px; margin: auto; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  background-color: var(--bg-base);
+  background-image:
+    radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.12), transparent 55%),
+    linear-gradient(rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 32px 32px, 32px 32px;
+  color: var(--text-main);
+  padding: 48px 20px;
+  line-height: 1.5;
+}
 
-header { text-align: center; margin-bottom: 35px; }
+.container { max-width: 1040px; margin: auto; }
 
-header h1 { font-size: 30px; color: #fff; margin-bottom: 10px; }
-
-header p { color: #94a3b8; line-height: 1.6; }
+/* Header */
+header {
+  text-align: center;
+  margin-bottom: 48px;
+}
 
 .status {
-  display: inline-block;
-  background: #064e3b;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.3);
   color: #6ee7b7;
-  padding: 7px 13px;
-  border-radius: 20px;
-  font-size: 12px;
-  margin-bottom: 15px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  margin-bottom: 18px;
 }
 
+.pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-emerald);
+  box-shadow: 0 0 8px var(--accent-emerald);
+  animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+header h1 {
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  background: linear-gradient(135deg, #ffffff 30%, #94a3b8 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  margin-bottom: 10px;
+}
+
+header p {
+  color: var(--text-muted);
+  font-size: 15px;
+  max-width: 540px;
+  margin: auto;
+}
+
+/* Section Headers */
 .section-title {
-  font-size: 18px;
-  margin: 28px 0 15px;
-  color: #cbd5e1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin: 36px 0 16px;
+  color: var(--text-muted);
 }
 
+.section-title span {
+  color: var(--accent-sky);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.section-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+/* Cards & Shared Surfaces */
+.card, .registry, .job, .info {
+  background: var(--bg-card);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.card:hover, .registry:hover, .job:hover {
+  transform: translateY(-3px);
+  background: var(--bg-card-hover);
+  border-color: var(--border-glow);
+  box-shadow: 0 12px 28px -10px rgba(2, 6, 23, 0.8);
+}
+
+/* 01 & 04 Flow Grids */
 .flow {
   display: grid;
-  grid-template-columns: 1fr 35px 1fr 35px 1fr;
+  grid-template-columns: 1fr 40px 1fr 40px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.flow-two {
+  display: grid;
+  grid-template-columns: 1fr 40px 1fr;
   align-items: center;
   gap: 8px;
 }
 
 .card {
-  background: #151f32;
-  border: 1px solid #29374d;
-  border-radius: 12px;
-  padding: 20px 14px;
+  padding: 24px 18px;
   text-align: center;
-  min-height: 135px;
+  min-height: 155px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
 }
 
-.card h3 { color: #fff; font-size: 15px; margin: 12px 0 8px; }
-.card p { color: #94a3b8; font-size: 12px; line-height: 1.6; }
+.icon-wrap {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  margin-bottom: 14px;
+}
 
-.icon { font-size: 30px; }
+.card h3 { color: #fff; font-size: 16px; margin-bottom: 8px; font-weight: 600; }
+.card p { color: var(--text-muted); font-size: 13px; line-height: 1.65; }
 
-.arrow { text-align: center; font-size: 24px; color: #38bdf8; }
+.arrow {
+  text-align: center;
+  font-size: 20px;
+  color: var(--accent-sky);
+  opacity: 0.8;
+}
 
+/* 02 Registries */
 .registries {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 14px;
+  gap: 16px;
 }
 
 .registry {
-  background: #151f32;
-  border: 1px solid #29374d;
-  border-radius: 12px;
-  padding: 20px 12px;
+  padding: 24px 16px;
   text-align: center;
+  position: relative;
+  overflow: hidden;
 }
 
-.registry h3 { margin: 10px 0; font-size: 15px; }
-.registry p { color: #94a3b8; font-size: 12px; }
+.registry::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 3px;
+}
+
+.registry.docker::before { background: #2496ed; }
+.registry.ghcr::before { background: #a855f7; }
+.registry.ecr::before { background: #f59e0b; }
+
+.registry .icon-wrap { margin: 0 auto 14px; }
+.registry h3 { margin-bottom: 6px; font-size: 16px; color: #fff; }
+
+.mono-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--text-muted);
+  font-size: 12px;
+  background: rgba(15, 23, 42, 0.7);
+  padding: 4px 8px;
+  border-radius: 6px;
+  display: inline-block;
+  margin-top: 2px;
+}
 
 .tag {
-  display: inline-block;
-  margin-top: 12px;
-  padding: 5px 9px;
-  border-radius: 5px;
-  background: #064e3b;
+  display: block;
+  width: fit-content;
+  margin: 14px auto 0;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.25);
   color: #6ee7b7;
   font-size: 11px;
+  font-weight: 500;
 }
 
+/* 03 Jobs */
 .jobs {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
+  gap: 14px;
 }
 
 .job {
-  background: #151f32;
-  border: 1px solid #29374d;
-  border-radius: 10px;
-  padding: 17px 12px;
+  padding: 20px 16px;
+  display: flex;
+  flex-direction: column;
 }
 
-.job small { color: #38bdf8; font-weight: bold; }
-.job h3 { font-size: 14px; margin: 10px 0; }
-.job p { color: #94a3b8; font-size: 12px; line-height: 1.5; }
+.job-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
 
+.job small {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--accent-sky);
+  background: rgba(56, 189, 248, 0.1);
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.job-check {
+  color: var(--accent-emerald);
+  font-size: 13px;
+}
+
+.job h3 { font-size: 15px; margin-bottom: 8px; color: #fff; }
+.job p { color: var(--text-muted); font-size: 12.5px; line-height: 1.6; }
+
+/* Code pills inside cards */
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  color: #e2e8f0;
+  background: rgba(148, 163, 184, 0.12);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+/* Info Box */
 .info {
-  background: #151f32;
-  border: 1px solid #29374d;
-  border-radius: 12px;
-  padding: 20px;
-  margin-top: 25px;
+  padding: 24px;
+  margin-top: 32px;
 }
 
-.info h3 { margin-bottom: 12px; }
-.info p { color: #94a3b8; font-size: 13px; line-height: 1.8; }
+.info h3 {
+  font-size: 16px;
+  margin-bottom: 16px;
+  color: #fff;
+}
 
+.benefits-list {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px 24px;
+}
+
+.benefits-list li {
+  color: var(--text-muted);
+  font-size: 13.5px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.benefits-list li span {
+  color: var(--accent-emerald);
+  font-weight: bold;
+}
+
+/* Footer */
 footer {
   text-align: center;
   color: #64748b;
   font-size: 12px;
-  margin-top: 35px;
+  margin-top: 44px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border-subtle);
 }
 
-@media(max-width: 700px) {
-  .flow { grid-template-columns: 1fr; }
-  .arrow { transform: rotate(90deg); }
+.stack-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.stack-pills span {
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+@media(max-width: 768px) {
+  .flow, .flow-two { grid-template-columns: 1fr; }
+  .arrow { transform: rotate(90deg); padding: 4px 0; }
   .registries { grid-template-columns: 1fr; }
   .jobs { grid-template-columns: repeat(2, 1fr); }
+  .benefits-list { grid-template-columns: 1fr; }
 }
 
-@media(max-width: 400px) {
+@media(max-width: 440px) {
+  header h1 { font-size: 26px; }
   .jobs { grid-template-columns: 1fr; }
 }
 </style>
@@ -144,122 +357,141 @@ footer {
 <div class="container">
 
 <header>
-  <div class="status">? CI/CD ARCHITECTURE OVERVIEW</div>
+  <div class="status"><span class="pulse-dot"></span> CI/CD ARCHITECTURE OVERVIEW</div>
   <h1>Node.js Multi-Registry Deployment</h1>
   <p>Build once. Push to three container registries. Deploy to AWS EC2.</p>
 </header>
 
-<h2 class="section-title">01 / CI/CD Architecture</h2>
+<h2 class="section-title"><span>01</span> CI/CD Architecture</h2>
 
 <div class="flow">
   <div class="card">
-    <div class="icon">??</div>
+    <div class="icon-wrap">🐙</div>
     <h3>GitHub Repository</h3>
-    <p>Node.js source code<br>Dockerfile<br>GitHub Actions workflow</p>
+    <p>Node.js source code<br><code>Dockerfile</code><br>GitHub Actions workflow</p>
   </div>
 
-  <div class="arrow">?</div>
+  <div class="arrow">→</div>
 
   <div class="card">
-    <div class="icon">??</div>
+    <div class="icon-wrap">⚙️</div>
     <h3>GitHub Actions</h3>
     <p>Ubuntu cloud runner<br>Build Docker image once<br>Save image artifact</p>
   </div>
 
-  <div class="arrow">?</div>
+  <div class="arrow">→</div>
 
   <div class="card">
-    <div class="icon">??</div>
+    <div class="icon-wrap">📦</div>
     <h3>Container Registries</h3>
-    <p>Publish the same image<br>with latest and commit tags</p>
+    <p>Publish the same image<br>with <code>latest</code> and commit tags</p>
   </div>
 </div>
 
-<h2 class="section-title">02 / Docker Image Distribution</h2>
+<h2 class="section-title"><span>02</span> Docker Image Distribution</h2>
 
 <div class="registries">
-  <div class="registry">
-    <div class="icon">??</div>
+  <div class="registry docker">
+    <div class="icon-wrap">🐳</div>
     <h3>Docker Hub</h3>
-    <p>docker.io / gitaction-node</p>
+    <div class="mono-path">docker.io / gitaction-node</div>
     <span class="tag">Image Registry</span>
   </div>
 
-  <div class="registry">
-    <div class="icon">??</div>
+  <div class="registry ghcr">
+    <div class="icon-wrap">🐙</div>
     <h3>GitHub Container Registry</h3>
-    <p>ghcr.io / gitaction-node</p>
+    <div class="mono-path">ghcr.io / gitaction-node</div>
     <span class="tag">Image Registry</span>
   </div>
 
-  <div class="registry">
-    <div class="icon">??</div>
+  <div class="registry ecr">
+    <div class="icon-wrap">☁️</div>
     <h3>Amazon ECR</h3>
-    <p>AWS Elastic Container Registry</p>
+    <div class="mono-path">AWS Elastic Container Registry</div>
     <span class="tag">Image Registry</span>
   </div>
 </div>
 
-<h2 class="section-title">03 / Independent GitHub Actions Jobs</h2>
+<h2 class="section-title"><span>03</span> Independent GitHub Actions Jobs</h2>
 
 <div class="jobs">
   <div class="job">
-    <small>JOB 01</small>
+    <div class="job-header">
+      <small>JOB 01</small>
+      <span class="job-check">✓</span>
+    </div>
     <h3>Build Image</h3>
     <p>Build Docker image on GitHub runner and upload artifact.</p>
   </div>
 
   <div class="job">
-    <small>JOB 02</small>
+    <div class="job-header">
+      <small>JOB 02</small>
+      <span class="job-check">✓</span>
+    </div>
     <h3>Docker Hub + GHCR</h3>
     <p>Download artifact, authenticate and push to both registries.</p>
   </div>
 
   <div class="job">
-    <small>JOB 03</small>
+    <div class="job-header">
+      <small>JOB 03</small>
+      <span class="job-check">✓</span>
+    </div>
     <h3>AWS ECR</h3>
     <p>Download the same artifact and push to Amazon ECR.</p>
   </div>
 
   <div class="job">
-    <small>JOB 04</small>
+    <div class="job-header">
+      <small>JOB 04</small>
+      <span class="job-check">✓</span>
+    </div>
     <h3>EC2 Deployment</h3>
     <p>SSH into EC2, pull Docker Hub image and run container.</p>
   </div>
 </div>
 
-<h2 class="section-title">04 / Final Deployment</h2>
+<h2 class="section-title"><span>04</span> Final Deployment</h2>
 
-<div class="flow" style="grid-template-columns: 1fr 35px 1fr;">
+<div class="flow-two">
   <div class="card">
-    <div class="icon">??</div>
+    <div class="icon-wrap">🐳</div>
     <h3>Docker Hub</h3>
     <p>EC2 pulls the versioned image using its commit SHA tag.</p>
   </div>
 
-  <div class="arrow">?</div>
+  <div class="arrow">→</div>
 
   <div class="card">
-    <div class="icon">???</div>
+    <div class="icon-wrap">🖥️</div>
     <h3>AWS EC2</h3>
-    <p>Docker container: node-app<br>Application port: 3000<br>Restart policy: unless-stopped</p>
+    <p>Container: <code>node-app</code><br>Port: <code>3000</code> · Restart: <code>unless-stopped</code></p>
   </div>
 </div>
 
 <div class="info">
   <h3>Why this architecture?</h3>
-  <p>
-    � Build once and reuse the same image across registries.<br>
-    � Keep image building away from the EC2 server.<br>
-    � Separate jobs allow independent reruns.<br>
-    � Use commit SHA tags for version tracking.<br>
-    � Automate deployment through SSH.
-  </p>
+  <ul class="benefits-list">
+    <li><span>✓</span> Build once and reuse the same image across registries.</li>
+    <li><span>✓</span> Keep image building away from the EC2 server.</li>
+    <li><span>✓</span> Separate jobs allow independent reruns.</li>
+    <li><span>✓</span> Use commit SHA tags for version tracking.</li>
+    <li><span>✓</span> Automate deployment through SSH.</li>
+  </ul>
 </div>
 
 <footer>
-  Node.js + Docker + GitHub Actions + Docker Hub + GHCR + AWS ECR + EC2
-  <br><br>
+  <div class="stack-pills">
+    <span>Node.js</span>
+    <span>Docker</span>
+    <span>GitHub Actions</span>
+    <span>Docker Hub</span>
+    <span>GHCR</span>
+    <span>AWS ECR</span>
+    <span>AWS EC2</span>
+  </div>
   CI/CD Pipeline Architecture Demonstration
 </footer>
 
@@ -273,11 +505,10 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { "Content-Type": "application/json" });
     return res.end(JSON.stringify({ status: "healthy" }));
   }
-
   res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
   res.end(html);
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(\`CI/CD Dashboard running on port \${PORT}\`);
+  console.log(`CI/CD Dashboard running on port ${PORT}`);
 });
