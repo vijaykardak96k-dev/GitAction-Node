@@ -1,4 +1,5 @@
-name: Node.js Multi-Registry CI/CD
+
+name: Node.js DevSecOps Multi-Registry CI/CD
 
 on:
   push:
@@ -14,9 +15,54 @@ env:
 
 jobs:
 
+  # JOB 0: SOURCE CODE SECURITY
+  code-security:
+    name: 0 - ESLint and Trivy FS
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint -- --format json --output-file eslint-report.json
+
+      - name: Trivy Filesystem Scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: json
+          output: trivy-fs-report.json
+          exit-code: '1'
+
+      - name: Upload Code Security Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: code-security-reports
+          path: |
+            eslint-report.json
+            trivy-fs-report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
   # JOB 1: BUILD IMAGE ON GITHUB RUNNER
   build:
     name: 1 - Build Docker Image
+    needs: code-security
     runs-on: ubuntu-latest
 
     steps:
@@ -38,10 +84,46 @@ jobs:
           path: image.tar
           retention-days: 7
 
-  # JOB 2: DOCKER HUB + GHCR
-  push-public:
-    name: 2 - Push to Docker Hub and GHCR
+  # JOB 2: DOCKER IMAGE SECURITY
+  image-security:
+    name: 2 - Trivy Docker Image Scan
     needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Docker Image
+        uses: actions/download-artifact@v4
+        with:
+          name: node-docker-image
+
+      - name: Load Docker Image
+        run: docker load -i image.tar
+
+      - name: Trivy Image Scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: gitaction-node:${{ github.sha }}
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: json
+          output: trivy-image-report.json
+          exit-code: '1'
+
+      - name: Upload Image Security Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-security-report
+          path: trivy-image-report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # JOB 3: DOCKER HUB + GHCR
+  push-public:
+    name: 3 - Push to Docker Hub and GHCR
+    needs: [build, image-security]
     runs-on: ubuntu-latest
 
     steps:
@@ -88,10 +170,10 @@ jobs:
           docker push ghcr.io/${{ github.repository_owner }}/$IMAGE_NAME:${{ github.sha }}
           docker push ghcr.io/${{ github.repository_owner }}/$IMAGE_NAME:latest
 
-  # JOB 3: AWS ECR
+  # JOB 4: AWS ECR
   push-ecr:
-    name: 3 - Push to AWS ECR
-    needs: build
+    name: 4 - Push to AWS ECR
+    needs: [build, image-security]
     runs-on: ubuntu-latest
 
     steps:
@@ -127,9 +209,9 @@ jobs:
           docker push $ECR_REGISTRY/$IMAGE_NAME:${{ github.sha }}
           docker push $ECR_REGISTRY/$IMAGE_NAME:latest
 
-  # JOB 4: EC2 DEPLOYMENT
+  # JOB 5: EC2 DEPLOYMENT
   deploy:
-    name: 4 - Deploy on EC2
+    name: 5 - Deploy on EC2
     needs: push-public
     runs-on: ubuntu-latest
 
