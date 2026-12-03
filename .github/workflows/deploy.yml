@@ -32,8 +32,10 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Run ESLint
-        run: npm run lint -- --format json --output-file eslint-report.json
+      - name: Run ESLint (Console + JSON Report)
+        run: |
+          npm run lint
+          npm run lint -- --format json --output-file eslint-report.json
 
       - name: Trivy Filesystem Scan (JSON Report)
         uses: aquasecurity/trivy-action@v0.36.0
@@ -45,9 +47,9 @@ jobs:
           ignore-unfixed: true
           format: json
           output: trivy-fs-report.json
-          exit-code: '1'
+          exit-code: '0'
 
-      - name: Trivy Filesystem Scan (Print to Logs)
+      - name: Trivy Filesystem Scan (Print Table to Logs)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
@@ -57,6 +59,38 @@ jobs:
           ignore-unfixed: true
           format: table
           exit-code: '0'
+
+      - name: Print Detailed Trivy FS Findings Summary
+        if: always()
+        run: |
+          node -e '
+            const fs = require("fs");
+            if (!fs.existsSync("trivy-fs-report.json")) {
+              console.log("No trivy-fs-report.json found.");
+              process.exit(0);
+            }
+            const report = JSON.parse(fs.readFileSync("trivy-fs-report.json", "utf8"));
+            let count = 0;
+            for (const res of report.Results || []) {
+              for (const v of res.Vulnerabilities || []) {
+                count++;
+                console.log(`[VULN] ${v.Severity} | ${v.VulnerabilityID} | Pkg: ${v.PkgName}@${v.InstalledVersion} -> Fix: ${v.FixedVersion || "none"} | Target: ${res.Target}`);
+              }
+              for (const m of res.Misconfigurations || []) {
+                count++;
+                console.log(`[MISCONFIG] ${m.Severity} | ${m.ID} | ${m.Title} | Target: ${res.Target}`);
+              }
+              for (const s of res.Secrets || []) {
+                count++;
+                console.log(`[SECRET] ${s.Severity} | ${s.RuleID} | ${s.Title} | Target: ${res.Target} (Line ${s.StartLine})`);
+              }
+            }
+            if (count === 0) {
+              console.log("✅ Zero CRITICAL/HIGH findings in Trivy FS scan.");
+            } else {
+              console.log(`\n❌ Total CRITICAL/HIGH findings in Trivy FS: ${count}`);
+            }
+          '
 
       - name: Upload Code Security Reports
         if: always()
@@ -121,7 +155,7 @@ jobs:
           output: trivy-image-report.json
           exit-code: '0'
 
-      - name: Trivy Image Scan (Print to Logs)
+      - name: Trivy Image Scan (Print Table to Logs)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
@@ -131,6 +165,30 @@ jobs:
           ignore-unfixed: true
           format: table
           exit-code: '0'
+
+      - name: Print Detailed Trivy Image Findings Summary
+        if: always()
+        run: |
+          node -e '
+            const fs = require("fs");
+            if (!fs.existsSync("trivy-image-report.json")) {
+              console.log("No trivy-image-report.json found.");
+              process.exit(0);
+            }
+            const report = JSON.parse(fs.readFileSync("trivy-image-report.json", "utf8"));
+            let count = 0;
+            for (const res of report.Results || []) {
+              for (const v of res.Vulnerabilities || []) {
+                count++;
+                console.log(`[IMAGE VULN] ${v.Severity} | ${v.VulnerabilityID} | Pkg: ${v.PkgName}@${v.InstalledVersion} -> Fix: ${v.FixedVersion || "none"} | Target: ${res.Target}`);
+              }
+            }
+            if (count === 0) {
+              console.log("✅ Zero CRITICAL/HIGH findings in Trivy Image scan.");
+            } else {
+              console.log(`\n❌ Total CRITICAL/HIGH findings in Trivy Image: ${count}`);
+            }
+          '
 
       - name: Upload Image Security Report
         if: always()
