@@ -1,9 +1,12 @@
+
 name: Node.js DevSecOps Multi-Registry CI/CD
 
 on:
   push:
     branches:
       - main
+
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,9 +15,18 @@ permissions:
 env:
   IMAGE_NAME: gitaction-node
 
+# Prevent overlapping production deployments.
+# New runs wait instead of cancelling the active run.
+concurrency:
+  group: gitaction-node-production
+  cancel-in-progress: false
+
 jobs:
 
+  # ==========================================
   # JOB 0: SOURCE CODE SECURITY
+  # ==========================================
+
   code-security:
     name: 0 - ESLint and Trivy FS
     runs-on: ubuntu-latest
@@ -69,19 +81,37 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # JOB 1: BUILD IMAGE ON GITHUB RUNNER
+
+  # ==========================================
+  # JOB 1: BUILD DOCKER IMAGE
+  # ==========================================
+
   build:
     name: 1 - Build Docker Image
     needs: code-security
     runs-on: ubuntu-latest
 
+    outputs:
+      app_version: ${{ steps.version.outputs.app_version }}
+
     steps:
       - name: Checkout Source
         uses: actions/checkout@v4
 
+      - name: Get Application Version
+        id: version
+        run: |
+          APP_VERSION=$(node -p "require('./package.json').version")
+          echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Application Version: $APP_VERSION"
+
       - name: Build Docker Image
         run: |
-          docker build -t $IMAGE_NAME:${{ github.sha }} .
+          docker build \
+            -t $IMAGE_NAME:${{ github.sha }} \
+            -t $IMAGE_NAME:${{ steps.version.outputs.app_version }} \
+            -t $IMAGE_NAME:latest \
+            .
 
       - name: Save Docker Image
         run: |
@@ -94,7 +124,11 @@ jobs:
           path: image.tar
           retention-days: 7
 
-  # JOB 2: DOCKER IMAGE SECURITY
+
+  # ==========================================
+  # JOB 2: TRIVY DOCKER IMAGE SCAN
+  # ==========================================
+
   image-security:
     name: 2 - Trivy Docker Image Scan
     needs: build
@@ -141,7 +175,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+
+  # ==========================================
   # JOB 3: DOCKER HUB + GHCR
+  # ==========================================
+
   push-public:
     name: 3 - Push to Docker Hub and GHCR
     needs: [build, image-security]
@@ -170,28 +208,41 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push to Docker Hub
+        env:
+          APP_VERSION: ${{ needs.build.outputs.app_version }}
         run: |
-          docker tag $IMAGE_NAME:${{ github.sha }} \
-            ${{ secrets.DOCKERHUB_USERNAME }}/$IMAGE_NAME:${{ github.sha }}
+          IMAGE="$DOCKERHUB_USERNAME/$IMAGE_NAME"
 
-          docker tag $IMAGE_NAME:${{ github.sha }} \
-            ${{ secrets.DOCKERHUB_USERNAME }}/$IMAGE_NAME:latest
+          docker tag $IMAGE_NAME:${{ github.sha }} "$IMAGE:${{ github.sha }}"
+          docker tag $IMAGE_NAME:${{ github.sha }} "$IMAGE:$APP_VERSION"
+          docker tag $IMAGE_NAME:${{ github.sha }} "$IMAGE:latest"
 
-          docker push ${{ secrets.DOCKERHUB_USERNAME }}/$IMAGE_NAME:${{ github.sha }}
-          docker push ${{ secrets.DOCKERHUB_USERNAME }}/$IMAGE_NAME:latest
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:$APP_VERSION"
+          docker push "$IMAGE:latest"
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          APP_VERSION: ${{ needs.build.outputs.app_version }}
 
       - name: Push to GHCR
+        env:
+          APP_VERSION: ${{ needs.build.outputs.app_version }}
         run: |
-          docker tag $IMAGE_NAME:${{ github.sha }} \
-            ghcr.io/${{ github.repository_owner }}/$IMAGE_NAME:${{ github.sha }}
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE_NAME"
 
-          docker tag $IMAGE_NAME:${{ github.sha }} \
-            ghcr.io/${{ github.repository_owner }}/$IMAGE_NAME:latest
+          docker tag $IMAGE_NAME:${{ github.sha }} "$IMAGE:${{ github.sha }}"
+          docker tag $IMAGE_NAME:${{ github.sha }} "$IMAGE:$APP_VERSION"
+          docker tag $IMAGE_NAME:${{ github.sha }} "$IMAGE:latest"
 
-          docker push ghcr.io/${{ github.repository_owner }}/$IMAGE_NAME:${{ github.sha }}
-          docker push ghcr.io/${{ github.repository_owner }}/$IMAGE_NAME:latest
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:$APP_VERSION"
+          docker push "$IMAGE:latest"
 
+
+  # ==========================================
   # JOB 4: AWS ECR
+  # ==========================================
+
   push-ecr:
     name: 4 - Push to AWS ECR
     needs: [build, image-security]
@@ -220,24 +271,31 @@ jobs:
       - name: Push to ECR
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          APP_VERSION: ${{ needs.build.outputs.app_version }}
         run: |
-          docker tag $IMAGE_NAME:${{ github.sha }} \
-            $ECR_REGISTRY/$IMAGE_NAME:${{ github.sha }}
+          IMAGE="$ECR_REGISTRY/$IMAGE_NAME"
 
-          docker tag $IMAGE_NAME:${{ github.sha }} \
-            $ECR_REGISTRY/$IMAGE_NAME:latest
+          docker tag $IMAGE_NAME:${{ github.sha }} "$IMAGE:${{ github.sha }}"
+          docker tag $IMAGE_NAME:${{ github.sha }} "$IMAGE:$APP_VERSION"
+          docker tag $IMAGE_NAME:${{ github.sha }} "$IMAGE:latest"
 
-          docker push $ECR_REGISTRY/$IMAGE_NAME:${{ github.sha }}
-          docker push $ECR_REGISTRY/$IMAGE_NAME:latest
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:$APP_VERSION"
+          docker push "$IMAGE:latest"
 
-  # JOB 5: EC2 DEPLOYMENT
+
+  # ==========================================
+  # JOB 5: EC2 DEPLOYMENT + AUTOMATIC ROLLBACK
+  # ==========================================
+
   deploy:
-    name: 5 - Deploy on EC2
-    needs: push-public
+    name: 5 - Deploy on EC2 with Rollback
+    needs: [build, push-public]
     runs-on: ubuntu-latest
 
+
     steps:
-      - name: Deploy Through SSH
+      - name: Deploy with Automatic Rollback
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USERNAME: ${{ secrets.EC2_USERNAME }}
@@ -257,20 +315,149 @@ jobs:
             -o StrictHostKeyChecking=yes \
             "$EC2_USERNAME@$EC2_HOST" \
             "DOCKERHUB_USERNAME='$DOCKERHUB_USERNAME' IMAGE_TAG='$IMAGE_TAG' bash -s" <<'REMOTE'
-          set -e
 
-          IMAGE="$DOCKERHUB_USERNAME/gitaction-node:$IMAGE_TAG"
+          set -Eeuo pipefail
 
-          sudo docker pull "$IMAGE"
+          NEW_IMAGE="$DOCKERHUB_USERNAME/gitaction-node:$IMAGE_TAG"
 
+          echo "======================================"
+          echo "STARTING EC2 DEPLOYMENT"
+          echo "======================================"
+
+          # STEP 1: SAVE PREVIOUS IMAGE
+
+          PREVIOUS_IMAGE=$(sudo docker inspect \
+            --format='{{.Config.Image}}' node-app 2>/dev/null || true)
+
+          echo "Previous Image: ${PREVIOUS_IMAGE:-NONE}"
+          echo "New Image: $NEW_IMAGE"
+
+          # STEP 2: PULL NEW IMAGE BEFORE STOPPING OLD CONTAINER
+
+          echo "Pulling new image..."
+          sudo docker pull "$NEW_IMAGE"
+
+          # STEP 3: STOP AND REMOVE OLD CONTAINER
+
+          echo "Stopping previous container..."
           sudo docker stop node-app || true
           sudo docker rm node-app || true
 
-          sudo docker run -d \
+          # STEP 4: HEALTH CHECK FUNCTION
+
+          check_health() {
+            echo "Waiting for application health..."
+
+            for i in $(seq 1 30); do
+
+              STATUS=$(sudo docker inspect \
+                --format='{{.State.Health.Status}}' node-app 2>/dev/null || echo missing)
+
+              STATE=$(sudo docker inspect \
+                --format='{{.State.Status}}' node-app 2>/dev/null || echo missing)
+
+              echo "Attempt: $i | Container: $STATE | Health: $STATUS"
+
+              if [ "$STATUS" = "healthy" ]; then
+                echo "Application is healthy!"
+                return 0
+              fi
+
+              if [ "$STATE" = "exited" ] || \
+                 [ "$STATE" = "dead" ] || \
+                 [ "$STATE" = "missing" ]; then
+                break
+              fi
+
+              sleep 5
+            done
+
+            return 1
+          }
+
+          # STEP 5: START NEW CONTAINER
+
+          echo "Starting new container..."
+
+          if sudo docker run -d \
             --name node-app \
             --restart unless-stopped \
             -p 3000:3000 \
-            "$IMAGE"
+            "$NEW_IMAGE"; then
+            echo "New container started."
+          else
+            echo "New container failed to start."
+          fi
 
-          sudo docker image prune -f
+          # STEP 6: VERIFY NEW DEPLOYMENT
+
+          if check_health; then
+
+            echo "======================================"
+            echo "NEW DEPLOYMENT SUCCESSFUL"
+            echo "======================================"
+
+            sudo docker ps
+            sudo docker image prune -f
+            exit 0
+          fi
+
+          # STEP 7: NEW DEPLOYMENT FAILED
+
+          echo "======================================"
+          echo "NEW DEPLOYMENT FAILED"
+          echo "STARTING AUTOMATIC ROLLBACK"
+          echo "======================================"
+
+          sudo docker logs node-app || true
+          sudo docker rm -f node-app || true
+
+          # STEP 8: RESTORE PREVIOUS IMAGE
+
+          if [ -n "$PREVIOUS_IMAGE" ]; then
+
+            echo "Restoring previous image: $PREVIOUS_IMAGE"
+
+            if sudo docker pull "$PREVIOUS_IMAGE" && \
+               sudo docker run -d \
+                 --name node-app \
+                 --restart unless-stopped \
+                 -p 3000:3000 \
+                 "$PREVIOUS_IMAGE"; then
+
+              # STEP 9: VERIFY ROLLBACK
+
+              if check_health; then
+
+                echo "======================================"
+                echo "ROLLBACK SUCCESSFUL"
+                echo "PREVIOUS VERSION RESTORED"
+                echo "======================================"
+
+                sudo docker ps
+
+                # Report the new release as failed,
+                # even though the previous version is restored.
+                exit 1
+
+              fi
+            fi
+
+            echo "======================================"
+            echo "ROLLBACK FAILED"
+            echo "======================================"
+
+            sudo docker logs node-app || true
+            exit 1
+
+          else
+
+            echo "======================================"
+            echo "ROLLBACK NOT POSSIBLE"
+            echo "NO PREVIOUS IMAGE FOUND"
+            echo "======================================"
+
+            exit 1
+          fi
+
           REMOTE
