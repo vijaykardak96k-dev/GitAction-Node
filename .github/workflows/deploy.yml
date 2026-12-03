@@ -5,7 +5,6 @@ on:
   push:
     branches:
       - main
-
   workflow_dispatch:
 
 permissions:
@@ -15,7 +14,7 @@ permissions:
 env:
   IMAGE_NAME: gitaction-node
 
-# Prevent overlapping production deployments.
+# Prevent overlapping workflow runs.
 # New runs wait instead of cancelling the active run.
 concurrency:
   group: gitaction-node-production
@@ -45,9 +44,11 @@ jobs:
         run: npm ci
 
       - name: Run ESLint
-        run: npm run lint -- --format json --output-file eslint-report.json
+        run: |
+          npm run lint
+          npm run lint -- --format json --output-file eslint-report.json
 
-      - name: Trivy Filesystem Scan (JSON Report)
+      - name: Trivy Filesystem Scan (JSON)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
@@ -59,7 +60,7 @@ jobs:
           output: trivy-fs-report.json
           exit-code: '0'
 
-      - name: Trivy Filesystem Scan (Print to Logs)
+      - name: Trivy Filesystem Scan (Table)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
@@ -69,6 +70,49 @@ jobs:
           ignore-unfixed: true
           format: table
           exit-code: '0'
+
+      - name: Print Trivy FS Findings
+        if: always()
+        run: |
+          node -e '
+            const fs = require("fs");
+
+            if (!fs.existsSync("trivy-fs-report.json")) {
+              console.log("No Trivy FS report found.");
+              process.exit(0);
+            }
+
+            const report = JSON.parse(
+              fs.readFileSync("trivy-fs-report.json", "utf8")
+            );
+
+            let count = 0;
+
+            for (const res of report.Results || []) {
+              for (const v of res.Vulnerabilities || []) {
+                count++;
+                console.log(
+                  `[VULN] ${v.Severity} | ${v.VulnerabilityID} | ${v.PkgName}@${v.InstalledVersion} -> ${v.FixedVersion || "none"}`
+                );
+              }
+
+              for (const m of res.Misconfigurations || []) {
+                count++;
+                console.log(
+                  `[MISCONFIG] ${m.Severity} | ${m.ID} | ${m.Title}`
+                );
+              }
+
+              for (const s of res.Secrets || []) {
+                count++;
+                console.log(
+                  `[SECRET] ${s.Severity} | ${s.RuleID} | ${s.Title} | Line ${s.StartLine}`
+                );
+              }
+            }
+
+            console.log(`Total findings: ${count}`);
+          '
 
       - name: Upload Code Security Reports
         if: always()
@@ -143,7 +187,7 @@ jobs:
       - name: Load Docker Image
         run: docker load -i image.tar
 
-      - name: Trivy Image Scan (JSON Report)
+      - name: Trivy Image Scan (JSON)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
@@ -155,7 +199,7 @@ jobs:
           output: trivy-image-report.json
           exit-code: '0'
 
-      - name: Trivy Image Scan (Print to Logs)
+      - name: Trivy Image Scan (Table)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
@@ -165,6 +209,35 @@ jobs:
           ignore-unfixed: true
           format: table
           exit-code: '0'
+
+      - name: Print Trivy Image Findings
+        if: always()
+        run: |
+          node -e '
+            const fs = require("fs");
+
+            if (!fs.existsSync("trivy-image-report.json")) {
+              console.log("No Trivy image report found.");
+              process.exit(0);
+            }
+
+            const report = JSON.parse(
+              fs.readFileSync("trivy-image-report.json", "utf8")
+            );
+
+            let count = 0;
+
+            for (const res of report.Results || []) {
+              for (const v of res.Vulnerabilities || []) {
+                count++;
+                console.log(
+                  `[IMAGE VULN] ${v.Severity} | ${v.VulnerabilityID} | ${v.PkgName}@${v.InstalledVersion} -> ${v.FixedVersion || "none"}`
+                );
+              }
+            }
+
+            console.log(`Total image findings: ${count}`);
+          '
 
       - name: Upload Image Security Report
         if: always()
@@ -209,6 +282,7 @@ jobs:
 
       - name: Push to Docker Hub
         env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           APP_VERSION: ${{ needs.build.outputs.app_version }}
         run: |
           IMAGE="$DOCKERHUB_USERNAME/$IMAGE_NAME"
@@ -220,9 +294,6 @@ jobs:
           docker push "$IMAGE:${{ github.sha }}"
           docker push "$IMAGE:$APP_VERSION"
           docker push "$IMAGE:latest"
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          APP_VERSION: ${{ needs.build.outputs.app_version }}
 
       - name: Push to GHCR
         env:
@@ -292,7 +363,6 @@ jobs:
     name: 5 - Deploy on EC2 with Rollback
     needs: [build, push-public]
     runs-on: ubuntu-latest
-
 
     steps:
       - name: Deploy with Automatic Rollback
@@ -436,10 +506,9 @@ jobs:
 
                 sudo docker ps
 
-                # Report the new release as failed,
+                # Mark this release as failed,
                 # even though the previous version is restored.
                 exit 1
-
               fi
             fi
 
