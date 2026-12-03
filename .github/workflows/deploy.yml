@@ -45,7 +45,7 @@ jobs:
           ignore-unfixed: true
           format: json
           output: trivy-fs-report.json
-          exit-code: '0'
+          exit-code: '1'
 
       - name: Trivy Filesystem Scan (Print to Logs)
         uses: aquasecurity/trivy-action@v0.36.0
