@@ -1,21 +1,22 @@
 
-name: Node.js DevSecOps Multi-Registry CI/CD
+name: Node.js DevSecOps - Multi Registry EKS CI/CD
 
 on:
   push:
     branches:
       - main
+
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   IMAGE_NAME: gitaction-node
+  AWS_ACCOUNT_ID: "933605931518"
+  ECR_REGISTRY: 933605931518.dkr.ecr.ap-southeast-2.amazonaws.com
 
-# Prevent overlapping workflow runs.
-# New runs wait instead of cancelling the active run.
+# Prevent overlapping production deployments.
 concurrency:
   group: gitaction-node-production
   cancel-in-progress: false
@@ -27,7 +28,7 @@ jobs:
   # ==========================================
 
   code-security:
-    name: 0 - ESLint and Trivy FS
+    name: 0 - ESLint, Tests and Trivy FS
     runs-on: ubuntu-latest
 
     steps:
@@ -42,14 +43,16 @@ jobs:
 
       - name: Install Dependencies
         run: npm ci
-      - name: Run application tests
+
+      - name: Run Application Tests
         run: npm test
+
       - name: Run ESLint
         run: |
           npm run lint
           npm run lint -- --format json --output-file eslint-report.json
 
-      - name: Trivy Filesystem Scan (Diagnostic)
+      - name: Trivy Filesystem Scan (Security Gate)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
@@ -57,61 +60,21 @@ jobs:
           scanners: vuln,misconfig,secret
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          format: table
-          exit-code: '1'
-      - name: Trivy Filesystem Scan (Table)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          scan-type: fs
-          scan-ref: .
-          scanners: vuln,misconfig,secret
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          format: table
+          format: json
+          output: trivy-fs-report.json
           exit-code: '1'
 
-      - name: Print Trivy FS Findings
+      - name: Trivy Filesystem Scan (Readable Report)
         if: always()
-        run: |
-          node -e '
-            const fs = require("fs");
-
-            if (!fs.existsSync("trivy-fs-report.json")) {
-              console.log("No Trivy FS report found.");
-              process.exit(0);
-            }
-
-            const report = JSON.parse(
-              fs.readFileSync("trivy-fs-report.json", "utf8")
-            );
-
-            let count = 0;
-
-            for (const res of report.Results || []) {
-              for (const v of res.Vulnerabilities || []) {
-                count++;
-                console.log(
-                  `[VULN] ${v.Severity} | ${v.VulnerabilityID} | ${v.PkgName}@${v.InstalledVersion} -> ${v.FixedVersion || "none"}`
-                );
-              }
-
-              for (const m of res.Misconfigurations || []) {
-                count++;
-                console.log(
-                  `[MISCONFIG] ${m.Severity} | ${m.ID} | ${m.Title}`
-                );
-              }
-
-              for (const s of res.Secrets || []) {
-                count++;
-                console.log(
-                  `[SECRET] ${s.Severity} | ${s.RuleID} | ${s.Title} | Line ${s.StartLine}`
-                );
-              }
-            }
-
-            console.log(`Total findings: ${count}`);
-          '
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: table
+          exit-code: '0'
 
       - name: Upload Code Security Reports
         if: always()
@@ -186,7 +149,7 @@ jobs:
       - name: Load Docker Image
         run: docker load -i image.tar
 
-      - name: Trivy Image Scan (JSON)
+      - name: Trivy Image Scan (Security Gate)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
@@ -196,9 +159,10 @@ jobs:
           ignore-unfixed: true
           format: json
           output: trivy-image-report.json
-          exit-code: '0'
+          exit-code: '1'
 
-      - name: Trivy Image Scan (Table)
+      - name: Trivy Image Scan (Readable Report)
+        if: always()
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
@@ -208,35 +172,6 @@ jobs:
           ignore-unfixed: true
           format: table
           exit-code: '0'
-
-      - name: Print Trivy Image Findings
-        if: always()
-        run: |
-          node -e '
-            const fs = require("fs");
-
-            if (!fs.existsSync("trivy-image-report.json")) {
-              console.log("No Trivy image report found.");
-              process.exit(0);
-            }
-
-            const report = JSON.parse(
-              fs.readFileSync("trivy-image-report.json", "utf8")
-            );
-
-            let count = 0;
-
-            for (const res of report.Results || []) {
-              for (const v of res.Vulnerabilities || []) {
-                count++;
-                console.log(
-                  `[IMAGE VULN] ${v.Severity} | ${v.VulnerabilityID} | ${v.PkgName}@${v.InstalledVersion} -> ${v.FixedVersion || "none"}`
-                );
-              }
-            }
-
-            console.log(`Total image findings: ${count}`);
-          '
 
       - name: Upload Image Security Report
         if: always()
@@ -249,11 +184,11 @@ jobs:
 
 
   # ==========================================
-  # JOB 3: DOCKER HUB + GHCR
+  # JOB 3: DOCKER HUB PUSH
   # ==========================================
 
-  push-public:
-    name: 3 - Push to Docker Hub and GHCR
+  push-dockerhub:
+    name: 3 - Push to Docker Hub
     needs: [build, image-security]
     runs-on: ubuntu-latest
 
@@ -272,13 +207,6 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Login to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Push to Docker Hub
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -293,6 +221,36 @@ jobs:
           docker push "$IMAGE:${{ github.sha }}"
           docker push "$IMAGE:$APP_VERSION"
           docker push "$IMAGE:latest"
+
+
+  # ==========================================
+  # JOB 4: GHCR PUSH
+  # ==========================================
+
+  push-ghcr:
+    name: 4 - Push to GitHub Container Registry
+    needs: [build, image-security]
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Download Docker Image
+        uses: actions/download-artifact@v4
+        with:
+          name: node-docker-image
+
+      - name: Load Docker Image
+        run: docker load -i image.tar
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push to GHCR
         env:
@@ -310,13 +268,17 @@ jobs:
 
 
   # ==========================================
-  # JOB 4: AWS ECR
+  # JOB 5: AWS ECR PUSH (OIDC)
   # ==========================================
 
   push-ecr:
-    name: 4 - Push to AWS ECR
+    name: 5 - Push to Amazon ECR
     needs: [build, image-security]
     runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - name: Download Docker Image
@@ -327,23 +289,21 @@ jobs:
       - name: Load Docker Image
         run: docker load -i image.tar
 
-      - name: Configure AWS Credentials
+      - name: Configure AWS Credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
 
       - name: Login to Amazon ECR
-        id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Push to ECR
+      - name: Push to Amazon ECR
         env:
-          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           APP_VERSION: ${{ needs.build.outputs.app_version }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
         run: |
-          IMAGE="$ECR_REGISTRY/$IMAGE_NAME"
+          IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY"
 
           docker tag $IMAGE_NAME:${{ github.sha }} "$IMAGE:${{ github.sha }}"
           docker tag $IMAGE_NAME:${{ github.sha }} "$IMAGE:$APP_VERSION"
@@ -355,177 +315,106 @@ jobs:
 
 
   # ==========================================
-  # JOB 5: EC2 DEPLOYMENT + AUTOMATIC ROLLBACK
+  # JOB 6: EKS DEPLOYMENT + AUTOMATIC ROLLBACK
   # ==========================================
 
-  deploy:
-    name: 5 - Deploy on EC2 with Rollback
-    needs: [build, push-public]
+  deploy-eks:
+    name: 6 - Deploy to Amazon EKS
+    needs: push-ecr
     runs-on: ubuntu-latest
 
+    permissions:
+      contents: read
+      id-token: write
+
     steps:
-      - name: Deploy with Automatic Rollback
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: v1.37.0
+
+      - name: Configure EKS Access
+        run: |
+          aws eks update-kubeconfig \
+            --region "${{ vars.AWS_REGION }}" \
+            --name "${{ vars.EKS_CLUSTER_NAME }}"
+
+      - name: Deploy to EKS with Automatic Rollback
         env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_USERNAME: ${{ secrets.EC2_USERNAME }}
-          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-
-          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-
-          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
-
-          ssh -i ~/.ssh/deploy_key \
-            -o StrictHostKeyChecking=yes \
-            "$EC2_USERNAME@$EC2_HOST" \
-            "DOCKERHUB_USERNAME='$DOCKERHUB_USERNAME' IMAGE_TAG='$IMAGE_TAG' bash -s" <<'REMOTE'
-
           set -Eeuo pipefail
 
-          NEW_IMAGE="$DOCKERHUB_USERNAME/gitaction-node:$IMAGE_TAG"
+          NAMESPACE="gitaction-node"
+          DEPLOYMENT="gitaction-node"
+          CONTAINER="gitaction-node"
+
+          NEW_IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
 
           echo "======================================"
-          echo "STARTING EC2 DEPLOYMENT"
+          echo "STARTING EKS DEPLOYMENT"
           echo "======================================"
+          echo "Cluster: ${{ vars.EKS_CLUSTER_NAME }}"
+          echo "Namespace: $NAMESPACE"
+          echo "Image: $NEW_IMAGE"
 
-          # STEP 1: SAVE PREVIOUS IMAGE
+          echo "Updating Kubernetes Deployment..."
 
-          PREVIOUS_IMAGE=$(sudo docker inspect \
-            --format='{{.Config.Image}}' node-app 2>/dev/null || true)
+          kubectl set image deployment/"$DEPLOYMENT" \
+            "$CONTAINER=$NEW_IMAGE" \
+            -n "$NAMESPACE"
 
-          echo "Previous Image: ${PREVIOUS_IMAGE:-NONE}"
-          echo "New Image: $NEW_IMAGE"
+          echo "Waiting for rollout..."
 
-          # STEP 2: PULL NEW IMAGE BEFORE STOPPING OLD CONTAINER
-
-          echo "Pulling new image..."
-          sudo docker pull "$NEW_IMAGE"
-
-          # STEP 3: STOP AND REMOVE OLD CONTAINER
-
-          echo "Stopping previous container..."
-          sudo docker stop node-app || true
-          sudo docker rm node-app || true
-
-          # STEP 4: HEALTH CHECK FUNCTION
-
-          check_health() {
-            echo "Waiting for application health..."
-
-            for i in $(seq 1 30); do
-
-              STATUS=$(sudo docker inspect \
-                --format='{{.State.Health.Status}}' node-app 2>/dev/null || echo missing)
-
-              STATE=$(sudo docker inspect \
-                --format='{{.State.Status}}' node-app 2>/dev/null || echo missing)
-
-              echo "Attempt: $i | Container: $STATE | Health: $STATUS"
-
-              if [ "$STATUS" = "healthy" ]; then
-                echo "Application is healthy!"
-                return 0
-              fi
-
-              if [ "$STATE" = "exited" ] || \
-                 [ "$STATE" = "dead" ] || \
-                 [ "$STATE" = "missing" ]; then
-                break
-              fi
-
-              sleep 5
-            done
-
-            return 1
-          }
-
-          # STEP 5: START NEW CONTAINER
-
-          echo "Starting new container..."
-
-          if sudo docker run -d \
-            --name node-app \
-            --restart unless-stopped \
-            -p 3000:3000 \
-            "$NEW_IMAGE"; then
-            echo "New container started."
-          else
-            echo "New container failed to start."
-          fi
-
-          # STEP 6: VERIFY NEW DEPLOYMENT
-
-          if check_health; then
+          if kubectl rollout status deployment/"$DEPLOYMENT" \
+            -n "$NAMESPACE" \
+            --timeout=180s; then
 
             echo "======================================"
-            echo "NEW DEPLOYMENT SUCCESSFUL"
+            echo "EKS DEPLOYMENT SUCCESSFUL"
             echo "======================================"
 
-            sudo docker ps
-            sudo docker image prune -f
+            kubectl get deployments,pods,services -n "$NAMESPACE"
             exit 0
           fi
 
-          # STEP 7: NEW DEPLOYMENT FAILED
-
           echo "======================================"
-          echo "NEW DEPLOYMENT FAILED"
+          echo "DEPLOYMENT FAILED"
           echo "STARTING AUTOMATIC ROLLBACK"
           echo "======================================"
 
-          sudo docker logs node-app || true
-          sudo docker rm -f node-app || true
+          echo "Restoring previous Deployment revision..."
 
-          # STEP 8: RESTORE PREVIOUS IMAGE
+          if kubectl rollout undo deployment/"$DEPLOYMENT" -n "$NAMESPACE"; then
 
-          if [ -n "$PREVIOUS_IMAGE" ]; then
+            if kubectl rollout status deployment/"$DEPLOYMENT" \
+              -n "$NAMESPACE" \
+              --timeout=180s; then
 
-            echo "Restoring previous image: $PREVIOUS_IMAGE"
+              echo "======================================"
+              echo "ROLLBACK SUCCESSFUL"
+              echo "PREVIOUS VERSION RESTORED"
+              echo "======================================"
 
-            if sudo docker pull "$PREVIOUS_IMAGE" && \
-               sudo docker run -d \
-                 --name node-app \
-                 --restart unless-stopped \
-                 -p 3000:3000 \
-                 "$PREVIOUS_IMAGE"; then
-
-              # STEP 9: VERIFY ROLLBACK
-
-              if check_health; then
-
-                echo "======================================"
-                echo "ROLLBACK SUCCESSFUL"
-                echo "PREVIOUS VERSION RESTORED"
-                echo "======================================"
-
-                sudo docker ps
-
-                # Mark this release as failed,
-                # even though the previous version is restored.
-                exit 1
-              fi
+              kubectl get deployments,pods -n "$NAMESPACE"
+            else
+              echo "ROLLBACK FAILED: Previous revision did not become ready."
+              kubectl get pods -n "$NAMESPACE"
+              kubectl describe deployment "$DEPLOYMENT" -n "$NAMESPACE"
             fi
 
-            echo "======================================"
-            echo "ROLLBACK FAILED"
-            echo "======================================"
-
-            sudo docker logs node-app || true
-            exit 1
-
           else
-
-            echo "======================================"
-            echo "ROLLBACK NOT POSSIBLE"
-            echo "NO PREVIOUS IMAGE FOUND"
-            echo "======================================"
-
-            exit 1
+            echo "ROLLBACK COMMAND FAILED."
+            kubectl get pods -n "$NAMESPACE"
           fi
 
-          REMOTE
+          # Fail this workflow even if rollback succeeds.
+          # The new release was unsuccessful.
+          exit 1
