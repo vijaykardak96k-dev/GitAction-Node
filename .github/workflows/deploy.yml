@@ -11,10 +11,18 @@ on:
 permissions:
   contents: read
 
+# ==========================================
+# GLOBAL CONFIGURATION
+# ==========================================
+
 env:
   IMAGE_NAME: gitaction-node
   AWS_ACCOUNT_ID: "933605931518"
+  AWS_REGION: ap-southeast-2
+  AWS_ROLE_ARN: arn:aws:iam::933605931518:role/GitHubActions-EKS-Deploy
   ECR_REGISTRY: 933605931518.dkr.ecr.ap-southeast-2.amazonaws.com
+  ECR_REPOSITORY: gitaction-node
+  EKS_CLUSTER_NAME: node-gitaction-eks
 
 # Prevent overlapping production deployments.
 concurrency:
@@ -224,7 +232,7 @@ jobs:
 
 
   # ==========================================
-  # JOB 4: GHCR PUSH
+  # JOB 4: GITHUB CONTAINER REGISTRY
   # ==========================================
 
   push-ghcr:
@@ -268,7 +276,7 @@ jobs:
 
 
   # ==========================================
-  # JOB 5: AWS ECR PUSH (OIDC)
+  # JOB 5: AMAZON ECR PUSH (OIDC)
   # ==========================================
 
   push-ecr:
@@ -292,8 +300,8 @@ jobs:
       - name: Configure AWS Credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
 
       - name: Login to Amazon ECR
         uses: aws-actions/amazon-ecr-login@v2
@@ -301,7 +309,6 @@ jobs:
       - name: Push to Amazon ECR
         env:
           APP_VERSION: ${{ needs.build.outputs.app_version }}
-          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
         run: |
           IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY"
 
@@ -331,8 +338,8 @@ jobs:
       - name: Configure AWS Credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
 
       - name: Setup kubectl
         uses: azure/setup-kubectl@v4
@@ -342,12 +349,11 @@ jobs:
       - name: Configure EKS Access
         run: |
           aws eks update-kubeconfig \
-            --region "${{ vars.AWS_REGION }}" \
-            --name "${{ vars.EKS_CLUSTER_NAME }}"
+            --region "$AWS_REGION" \
+            --name "$EKS_CLUSTER_NAME"
 
       - name: Deploy to EKS with Automatic Rollback
         env:
-          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
           set -Eeuo pipefail
@@ -361,7 +367,7 @@ jobs:
           echo "======================================"
           echo "STARTING EKS DEPLOYMENT"
           echo "======================================"
-          echo "Cluster: ${{ vars.EKS_CLUSTER_NAME }}"
+          echo "Cluster: $EKS_CLUSTER_NAME"
           echo "Namespace: $NAMESPACE"
           echo "Image: $NEW_IMAGE"
 
@@ -381,7 +387,7 @@ jobs:
             echo "EKS DEPLOYMENT SUCCESSFUL"
             echo "======================================"
 
-            kubectl get deployments,pods,services -n "$NAMESPACE"
+            kubectl get deployments,pods -n "$NAMESPACE"
             exit 0
           fi
 
@@ -415,6 +421,5 @@ jobs:
             kubectl get pods -n "$NAMESPACE"
           fi
 
-          # Fail this workflow even if rollback succeeds.
-          # The new release was unsuccessful.
+          # Fail the workflow even if rollback succeeds.
           exit 1
