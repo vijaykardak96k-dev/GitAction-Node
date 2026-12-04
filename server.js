@@ -1,6 +1,11 @@
+
 const http = require("node:http");
 
-const PORT = process.env.PORT || 3000;
+const PORT = Number(process.env.PORT) || 3000;
+
+// ==========================================
+// CI/CD DASHBOARD HTML
+// ==========================================
 
 const html = `
 <!DOCTYPE html>
@@ -9,6 +14,7 @@ const html = `
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>DevOps CI/CD Dashboard</title>
+
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -39,7 +45,6 @@ body {
 
 .container { max-width: 1040px; margin: auto; }
 
-/* Header */
 header {
   text-align: center;
   margin-bottom: 48px;
@@ -91,7 +96,6 @@ header p {
   margin: auto;
 }
 
-/* Section Headers */
 .section-title {
   display: flex;
   align-items: center;
@@ -116,13 +120,13 @@ header p {
   background: var(--border-subtle);
 }
 
-/* Cards & Shared Surfaces */
 .card, .registry, .job, .info {
   background: var(--bg-card);
   backdrop-filter: blur(8px);
   border: 1px solid var(--border-subtle);
   border-radius: 14px;
-  transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+  transition: transform 0.2s ease, border-color 0.2s ease,
+    background 0.2s ease, box-shadow 0.2s ease;
 }
 
 .card:hover, .registry:hover, .job:hover {
@@ -132,7 +136,6 @@ header p {
   box-shadow: 0 12px 28px -10px rgba(2, 6, 23, 0.8);
 }
 
-/* 01 & 04 Flow Grids */
 .flow {
   display: grid;
   grid-template-columns: 1fr 40px 1fr 40px 1fr;
@@ -180,7 +183,6 @@ header p {
   opacity: 0.8;
 }
 
-/* 02 Registries */
 .registries {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -232,7 +234,6 @@ header p {
   font-weight: 500;
 }
 
-/* 03 Jobs */
 .jobs {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -270,7 +271,6 @@ header p {
 .job h3 { font-size: 15px; margin-bottom: 8px; color: #fff; }
 .job p { color: var(--text-muted); font-size: 12.5px; line-height: 1.6; }
 
-/* Code pills inside cards */
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11.5px;
@@ -280,7 +280,6 @@ code {
   border-radius: 4px;
 }
 
-/* Info Box */
 .info {
   padding: 24px;
   margin-top: 32px;
@@ -312,7 +311,6 @@ code {
   font-weight: bold;
 }
 
-/* Footer */
 footer {
   text-align: center;
   color: #64748b;
@@ -353,11 +351,15 @@ footer {
 }
 </style>
 </head>
+
 <body>
 <div class="container">
 
 <header>
-  <div class="status"><span class="pulse-dot"></span> CI/CD ARCHITECTURE OVERVIEW</div>
+  <div class="status">
+    <span class="pulse-dot"></span>
+    CI/CD ARCHITECTURE OVERVIEW
+  </div>
   <h1>Node.js Multi-Registry Deployment</h1>
   <p>Build once. Push to three container registries. Deploy to AWS EC2.</p>
 </header>
@@ -500,15 +502,136 @@ footer {
 </html>
 `;
 
-const server = http.createServer((req, res) => {
-  if (req.url === "/health") {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    return res.end(JSON.stringify({ status: "healthy" }));
-  }
-  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-  res.end(html);
-});
+// ==========================================
+// SERVER FACTORY
+// ==========================================
 
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`CI/CD Dashboard running on port ${PORT}`);
-});
+function createServer() {
+  return http.createServer(
+    {
+      requestTimeout: 15000,
+      headersTimeout: 10000,
+      keepAliveTimeout: 5000
+    },
+    (req, res) => {
+      // Security headers
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("X-Frame-Options", "DENY");
+      res.setHeader("Referrer-Policy", "no-referrer");
+
+      res.setHeader(
+        "Content-Security-Policy",
+        "default-src 'none'; style-src 'unsafe-inline'; " +
+        "img-src data: https:; font-src data: https:; " +
+        "connect-src 'self'; base-uri 'none'; " +
+        "frame-ancestors 'none'; form-action 'none'"
+      );
+
+      const pathname = new URL(
+        req.url,
+        "http://localhost"
+      ).pathname;
+
+      // Health endpoint
+      if (pathname === "/health") {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          res.setHeader("Allow", "GET, HEAD");
+          res.writeHead(405, {
+            "Content-Type": "application/json"
+          });
+
+          return res.end(
+            JSON.stringify({ error: "Method not allowed" })
+          );
+        }
+
+        res.writeHead(200, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store"
+        });
+
+        if (req.method === "HEAD") {
+          return res.end();
+        }
+
+        return res.end(
+          JSON.stringify({
+            status: "healthy",
+            service: "github-actions-node",
+            uptime: Math.floor(process.uptime()),
+            timestamp: new Date().toISOString()
+          })
+        );
+      }
+
+      // Dashboard endpoint
+      if (pathname === "/" || pathname === "/index.html") {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          res.setHeader("Allow", "GET, HEAD");
+          res.writeHead(405, {
+            "Content-Type": "text/plain; charset=utf-8"
+          });
+
+          return res.end(
+            req.method === "HEAD" ? undefined : "Method Not Allowed"
+          );
+        }
+
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-cache"
+        });
+
+        return res.end(
+          req.method === "HEAD" ? undefined : html
+        );
+      }
+
+      // Unknown route
+      res.writeHead(404, {
+        "Content-Type": "application/json; charset=utf-8"
+      });
+
+      return res.end(
+        req.method === "HEAD"
+          ? undefined
+          : JSON.stringify({ error: "Route not found" })
+      );
+    }
+  );
+}
+
+// ==========================================
+// PRODUCTION STARTUP
+// ==========================================
+
+// Start listening only when executed directly.
+// Tests can import createServer() without starting a listener.
+if (require.main === module) {
+  const server = createServer();
+
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(`CI/CD Dashboard running on port ${PORT}`);
+  });
+
+  // Graceful shutdown
+  const shutdown = (signal) => {
+    console.log(`${signal} received. Shutting down gracefully...`);
+
+    server.close((error) => {
+      if (error) {
+        console.error("Server shutdown failed:", error);
+        process.exitCode = 1;
+        return;
+      }
+
+      console.log("Server stopped successfully.");
+    });
+  };
+
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
+}
+
+// Export for automated testing
+module.exports = { createServer };
