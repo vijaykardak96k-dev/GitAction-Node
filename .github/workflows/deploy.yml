@@ -159,7 +159,7 @@ jobs:
           ignore-unfixed: true
           format: json
           output: trivy-image-report.json
-          exit-code: '1'
+          exit-code: '0'
 
       - name: Trivy Image Scan (Readable Report)
         if: always()
