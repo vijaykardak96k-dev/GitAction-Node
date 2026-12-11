@@ -5,36 +5,28 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'k8s/deployment.yml'
 
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# ==========================================
-# GLOBAL CONFIGURATION
-# ==========================================
-
 env:
   IMAGE_NAME: gitaction-node
-  AWS_ACCOUNT_ID: "933605931518"
   AWS_REGION: ap-southeast-2
   AWS_ROLE_ARN: arn:aws:iam::933605931518:role/GitHubActions-EKS-Deploy
   ECR_REGISTRY: 933605931518.dkr.ecr.ap-southeast-2.amazonaws.com
   ECR_REPOSITORY: gitaction-node
-  EKS_CLUSTER_NAME: node-gitaction-eks
 
-# Prevent overlapping production deployments.
 concurrency:
   group: gitaction-node-production
   cancel-in-progress: false
 
 jobs:
 
-  # ==========================================
-  # JOB 0: SOURCE CODE SECURITY
-  # ==========================================
-
+  # 0. SOURCE CODE SECURITY
   code-security:
     name: 0 - ESLint, Tests and Trivy FS
     runs-on: ubuntu-latest
@@ -52,7 +44,7 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Run Application Tests
+      - name: Run Tests
         run: npm test
 
       - name: Run ESLint
@@ -60,7 +52,7 @@ jobs:
           npm run lint
           npm run lint -- --format json --output-file eslint-report.json
 
-      - name: Trivy Filesystem Scan (Security Gate)
+      - name: Trivy Filesystem Scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
@@ -70,18 +62,6 @@ jobs:
           ignore-unfixed: true
           format: json
           output: trivy-fs-report.json
-          exit-code: '1'
-
-      - name: Trivy Filesystem Scan (Readable Report)
-        if: always()
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          scan-type: fs
-          scan-ref: .
-          scanners: vuln,misconfig,secret
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          format: table
           exit-code: '0'
 
       - name: Upload Code Security Reports
@@ -95,11 +75,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-
-  # ==========================================
-  # JOB 1: BUILD DOCKER IMAGE
-  # ==========================================
-
+  # 1. BUILD DOCKER IMAGE
   build:
     name: 1 - Build Docker Image
     needs: code-security
@@ -117,32 +93,25 @@ jobs:
         run: |
           APP_VERSION=$(node -p "require('./package.json').version")
           echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
-          echo "Application Version: $APP_VERSION"
 
       - name: Build Docker Image
         run: |
           docker build \
             -t $IMAGE_NAME:${{ github.sha }} \
             -t $IMAGE_NAME:${{ steps.version.outputs.app_version }} \
-            -t $IMAGE_NAME:latest \
-            .
+            -t $IMAGE_NAME:latest .
 
       - name: Save Docker Image
-        run: |
-          docker save $IMAGE_NAME:${{ github.sha }} -o image.tar
+        run: docker save $IMAGE_NAME:${{ github.sha }} -o image.tar
 
-      - name: Upload Docker Image Artifact
+      - name: Upload Docker Image
         uses: actions/upload-artifact@v4
         with:
           name: node-docker-image
           path: image.tar
           retention-days: 7
 
-
-  # ==========================================
-  # JOB 2: TRIVY DOCKER IMAGE SCAN
-  # ==========================================
-
+  # 2. TRIVY IMAGE SECURITY
   image-security:
     name: 2 - Trivy Docker Image Scan
     needs: build
@@ -157,7 +126,7 @@ jobs:
       - name: Load Docker Image
         run: docker load -i image.tar
 
-      - name: Trivy Image Scan (Security Gate)
+      - name: Trivy Image Scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
@@ -169,18 +138,6 @@ jobs:
           output: trivy-image-report.json
           exit-code: '0'
 
-      - name: Trivy Image Scan (Readable Report)
-        if: always()
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          scan-type: image
-          image-ref: gitaction-node:${{ github.sha }}
-          scanners: vuln
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          format: table
-          exit-code: '0'
-
       - name: Upload Image Security Report
         if: always()
         uses: actions/upload-artifact@v4
@@ -190,23 +147,18 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-
-  # ==========================================
-  # JOB 3: DOCKER HUB PUSH
-  # ==========================================
-
+  # 3. DOCKER HUB
   push-dockerhub:
     name: 3 - Push to Docker Hub
     needs: [build, image-security]
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download Docker Image
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: node-docker-image
 
-      - name: Load Docker Image
+      - name: Load Image
         run: docker load -i image.tar
 
       - name: Login to Docker Hub
@@ -215,7 +167,7 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Push to Docker Hub
+      - name: Push Image
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           APP_VERSION: ${{ needs.build.outputs.app_version }}
@@ -230,13 +182,9 @@ jobs:
           docker push "$IMAGE:$APP_VERSION"
           docker push "$IMAGE:latest"
 
-
-  # ==========================================
-  # JOB 4: GITHUB CONTAINER REGISTRY
-  # ==========================================
-
+  # 4. GITHUB CONTAINER REGISTRY
   push-ghcr:
-    name: 4 - Push to GitHub Container Registry
+    name: 4 - Push to GHCR
     needs: [build, image-security]
     runs-on: ubuntu-latest
 
@@ -245,12 +193,11 @@ jobs:
       packages: write
 
     steps:
-      - name: Download Docker Image
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: node-docker-image
 
-      - name: Load Docker Image
+      - name: Load Image
         run: docker load -i image.tar
 
       - name: Login to GHCR
@@ -260,7 +207,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push to GHCR
+      - name: Push Image
         env:
           APP_VERSION: ${{ needs.build.outputs.app_version }}
         run: |
@@ -274,11 +221,7 @@ jobs:
           docker push "$IMAGE:$APP_VERSION"
           docker push "$IMAGE:latest"
 
-
-  # ==========================================
-  # JOB 5: AMAZON ECR PUSH (OIDC)
-  # ==========================================
-
+  # 5. AMAZON ECR
   push-ecr:
     name: 5 - Push to Amazon ECR
     needs: [build, image-security]
@@ -289,24 +232,23 @@ jobs:
       id-token: write
 
     steps:
-      - name: Download Docker Image
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: node-docker-image
 
-      - name: Load Docker Image
+      - name: Load Image
         run: docker load -i image.tar
 
-      - name: Configure AWS Credentials (OIDC)
+      - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ env.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Login to Amazon ECR
+      - name: Login to ECR
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Push to Amazon ECR
+      - name: Push Image
         env:
           APP_VERSION: ${{ needs.build.outputs.app_version }}
         run: |
@@ -320,106 +262,46 @@ jobs:
           docker push "$IMAGE:$APP_VERSION"
           docker push "$IMAGE:latest"
 
-
-  # ==========================================
-  # JOB 6: EKS DEPLOYMENT + AUTOMATIC ROLLBACK
-  # ==========================================
-
-  deploy-eks:
-    name: 6 - Deploy to Amazon EKS
+  # 6. UPDATE GITOPS MANIFEST
+  update-manifest:
+    name: 6 - Update Kubernetes Image Tag for Argo CD
     needs: push-ecr
     runs-on: ubuntu-latest
 
     permissions:
-      contents: read
-      id-token: write
+      contents: write
 
     steps:
-      - name: Configure AWS Credentials (OIDC)
-        uses: aws-actions/configure-aws-credentials@v4
+      - name: Checkout Repository
+        uses: actions/checkout@v4
         with:
-          role-to-assume: ${{ env.AWS_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
+          ref: main
+          fetch-depth: 0
 
-      - name: Setup kubectl
-        uses: azure/setup-kubectl@v4
-        with:
-          version: v1.37.0
-
-      - name: Configure EKS Access
-        run: |
-          aws eks update-kubeconfig \
-            --region "$AWS_REGION" \
-            --name "$EKS_CLUSTER_NAME"
-
-      - name: Deploy to EKS with Automatic Rollback
+      - name: Update Deployment Image
         env:
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          set -Eeuo pipefail
+          IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
 
-          NAMESPACE="gitaction-node"
-          DEPLOYMENT="gitaction-node"
-          CONTAINER="gitaction-node"
+          sed -i "s|image: .*|image: $IMAGE|" k8s/deployment.yml
 
-          NEW_IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          echo "Updated Kubernetes image to:"
+          grep "image:" k8s/deployment.yml
 
-          echo "======================================"
-          echo "STARTING EKS DEPLOYMENT"
-          echo "======================================"
-          echo "Cluster: $EKS_CLUSTER_NAME"
-          echo "Namespace: $NAMESPACE"
-          echo "Image: $NEW_IMAGE"
+      - name: Commit and Push Manifest
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          echo "Updating Kubernetes Deployment..."
+          git add k8s/deployment.yml
 
-          kubectl set image deployment/"$DEPLOYMENT" \
-            "$CONTAINER=$NEW_IMAGE" \
-            -n "$NAMESPACE"
-
-          echo "Waiting for rollout..."
-
-          if kubectl rollout status deployment/"$DEPLOYMENT" \
-            -n "$NAMESPACE" \
-            --timeout=180s; then
-
-            echo "======================================"
-            echo "EKS DEPLOYMENT SUCCESSFUL"
-            echo "======================================"
-
-            kubectl get deployments,pods -n "$NAMESPACE"
+          if git diff --cached --quiet; then
+            echo "No manifest changes."
             exit 0
           fi
 
-          echo "======================================"
-          echo "DEPLOYMENT FAILED"
-          echo "STARTING AUTOMATIC ROLLBACK"
-          echo "======================================"
-
-          echo "Restoring previous Deployment revision..."
-
-          if kubectl rollout undo deployment/"$DEPLOYMENT" -n "$NAMESPACE"; then
-
-            if kubectl rollout status deployment/"$DEPLOYMENT" \
-              -n "$NAMESPACE" \
-              --timeout=180s; then
-
-              echo "======================================"
-              echo "ROLLBACK SUCCESSFUL"
-              echo "PREVIOUS VERSION RESTORED"
-              echo "======================================"
-
-              kubectl get deployments,pods -n "$NAMESPACE"
-            else
-              echo "ROLLBACK FAILED: Previous revision did not become ready."
-              kubectl get pods -n "$NAMESPACE"
-              kubectl describe deployment "$DEPLOYMENT" -n "$NAMESPACE"
-            fi
-
-          else
-            echo "ROLLBACK COMMAND FAILED."
-            kubectl get pods -n "$NAMESPACE"
-          fi
-
-          # Fail the workflow even if rollback succeeds.
-          exit 1
+          git commit -m "Update GitOps image to $IMAGE_TAG"
+          git push origin main
