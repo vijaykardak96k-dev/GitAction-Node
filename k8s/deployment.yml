@@ -27,7 +27,7 @@ spec:
     spec:
       containers:
         - name: gitaction-node
-          image: 933605931518.dkr.ecr.ap-southeast-2.amazonaws.com/gitaction-node:latest
+          image: 933605931518.dkr.ecr.ap-southeast-2.amazonaws.com/gitaction-node:022d2fe930c330a6ef645dceef9a3315b4fe14f1
           imagePullPolicy: Always
 
           ports:
