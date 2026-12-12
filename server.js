@@ -237,7 +237,7 @@ header p {
 
 .jobs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 14px;
 }
 
@@ -359,19 +359,19 @@ footer {
 <header>
   <div class="status">
     <span class="pulse-dot"></span>
-    CI/CD ARCHITECTURE OVERVIEW
+    DEVSECOPS &amp; GITOPS ARCHITECTURE
   </div>
-  <h1>Node.js Multi-Registry Deployment</h1>
-  <p>Build once. Push to three container registries. Deploy to AWS EC2.</p>
+  <h1>Node.js Multi-Registry GitOps</h1>
+  <p>Test, scan, and build once. Push to three registries. Sync to Kubernetes via Helm &amp; ArgoCD.</p>
 </header>
 
-<h2 class="section-title"><span>01</span> CI/CD Architecture</h2>
+<h2 class="section-title"><span>01</span> CI/CD &amp; GitOps Architecture</h2>
 
 <div class="flow">
   <div class="card">
     <div class="icon-wrap">🐙</div>
     <h3>GitHub Repository</h3>
-    <p>Node.js source code<br><code>Dockerfile</code><br>GitHub Actions workflow</p>
+    <p>Node.js app &amp; <code>Dockerfile</code><br><code>helm/</code> chart<br>GitHub Actions workflow</p>
   </div>
 
   <div class="arrow">→</div>
@@ -379,15 +379,15 @@ footer {
   <div class="card">
     <div class="icon-wrap">⚙️</div>
     <h3>GitHub Actions</h3>
-    <p>Ubuntu cloud runner<br>Build Docker image once<br>Save image artifact</p>
+    <p>ESLint, tests &amp; Trivy scans<br>Build Docker image once<br>Push to 3 registries</p>
   </div>
 
   <div class="arrow">→</div>
 
   <div class="card">
-    <div class="icon-wrap">📦</div>
-    <h3>Container Registries</h3>
-    <p>Publish the same image<br>with <code>latest</code> and commit tags</p>
+    <div class="icon-wrap">🚀</div>
+    <h3>ArgoCD + Helm</h3>
+    <p>Update <code>helm/values.yaml</code><br>Pull from Docker Hub<br>Sync <code>NodePort</code> service</p>
   </div>
 </div>
 
@@ -398,7 +398,7 @@ footer {
     <div class="icon-wrap">🐳</div>
     <h3>Docker Hub</h3>
     <div class="mono-path">docker.io / gitaction-node</div>
-    <span class="tag">Image Registry</span>
+    <span class="tag">Primary Helm Source</span>
   </div>
 
   <div class="registry ghcr">
@@ -411,21 +411,30 @@ footer {
   <div class="registry ecr">
     <div class="icon-wrap">☁️</div>
     <h3>Amazon ECR</h3>
-    <div class="mono-path">AWS Elastic Container Registry</div>
-    <span class="tag">Image Registry</span>
+    <div class="mono-path">933605931518.dkr.ecr / gitaction-node</div>
+    <span class="tag">AWS OIDC Registry</span>
   </div>
 </div>
 
-<h2 class="section-title"><span>03</span> Independent GitHub Actions Jobs</h2>
+<h2 class="section-title"><span>03</span> GitHub Actions Pipeline Jobs</h2>
 
 <div class="jobs">
+  <div class="job">
+    <div class="job-header">
+      <small>JOB 00</small>
+      <span class="job-check">✓</span>
+    </div>
+    <h3>Code Security</h3>
+    <p>Run <code>npm test</code>, ESLint, and Trivy filesystem scan.</p>
+  </div>
+
   <div class="job">
     <div class="job-header">
       <small>JOB 01</small>
       <span class="job-check">✓</span>
     </div>
     <h3>Build Image</h3>
-    <p>Build Docker image on GitHub runner and upload artifact.</p>
+    <p>Build <code>node:22-alpine</code> image once and upload <code>image.tar</code>.</p>
   </div>
 
   <div class="job">
@@ -433,8 +442,8 @@ footer {
       <small>JOB 02</small>
       <span class="job-check">✓</span>
     </div>
-    <h3>Docker Hub + GHCR</h3>
-    <p>Download artifact, authenticate and push to both registries.</p>
+    <h3>Image Security</h3>
+    <p>Load image artifact and run Trivy vulnerability scan.</p>
   </div>
 
   <div class="job">
@@ -442,8 +451,8 @@ footer {
       <small>JOB 03</small>
       <span class="job-check">✓</span>
     </div>
-    <h3>AWS ECR</h3>
-    <p>Download the same artifact and push to Amazon ECR.</p>
+    <h3>Push Docker Hub</h3>
+    <p>Push SHA, version, and <code>latest</code> tags to Docker Hub.</p>
   </div>
 
   <div class="job">
@@ -451,37 +460,56 @@ footer {
       <small>JOB 04</small>
       <span class="job-check">✓</span>
     </div>
-    <h3>EC2 Deployment</h3>
-    <p>SSH into EC2, pull Docker Hub image and run container.</p>
+    <h3>Push GHCR</h3>
+    <p>Authenticate with <code>GITHUB_TOKEN</code> and push to GHCR.</p>
+  </div>
+
+  <div class="job">
+    <div class="job-header">
+      <small>JOB 05</small>
+      <span class="job-check">✓</span>
+    </div>
+    <h3>Push Amazon ECR</h3>
+    <p>Assume AWS OIDC role and push image to Amazon ECR.</p>
+  </div>
+
+  <div class="job">
+    <div class="job-header">
+      <small>JOB 06</small>
+      <span class="job-check">✓</span>
+    </div>
+    <h3>Update Helm Values</h3>
+    <p>Commit Docker Hub repo &amp; SHA tag to <code>helm/values.yaml</code>.</p>
   </div>
 </div>
 
-<h2 class="section-title"><span>04</span> Final Deployment</h2>
+<h2 class="section-title"><span>04</span> GitOps Deployment</h2>
 
 <div class="flow-two">
   <div class="card">
-    <div class="icon-wrap">🐳</div>
-    <h3>Docker Hub</h3>
-    <p>EC2 pulls the versioned image using its commit SHA tag.</p>
+    <div class="icon-wrap">⛵</div>
+    <h3>Helm Chart &amp; Docker Hub</h3>
+    <p><code>helm/values.yaml</code> tracks the Docker Hub image and commit SHA tag.</p>
   </div>
 
   <div class="arrow">→</div>
 
   <div class="card">
-    <div class="icon-wrap">🖥️</div>
-    <h3>AWS EC2</h3>
-    <p>Container: <code>node-app</code><br>Port: <code>3000</code> · Restart: <code>unless-stopped</code></p>
+    <div class="icon-wrap">☸️</div>
+    <h3>ArgoCD → Kubernetes</h3>
+    <p>Templates: <code>deployment.yaml</code> &amp; <code>service.yaml</code><br>Service: <code>NodePort</code> · Port: <code>3000</code> · Probe: <code>/health</code></p>
   </div>
 </div>
 
 <div class="info">
   <h3>Why this architecture?</h3>
   <ul class="benefits-list">
-    <li><span>✓</span> Build once and reuse the same image across registries.</li>
-    <li><span>✓</span> Keep image building away from the EC2 server.</li>
-    <li><span>✓</span> Separate jobs allow independent reruns.</li>
-    <li><span>✓</span> Use commit SHA tags for version tracking.</li>
-    <li><span>✓</span> Automate deployment through SSH.</li>
+    <li><span>✓</span> Tests, ESLint, and Trivy scans run before any image is built or pushed.</li>
+    <li><span>✓</span> Build once and distribute the identical image to Docker Hub, GHCR, and ECR.</li>
+    <li><span>✓</span> GitOps updates <code>helm/values.yaml</code> with <code>[skip ci]</code> to avoid CI loops.</li>
+    <li><span>✓</span> ArgoCD automatically syncs the Helm Deployment and <code>NodePort</code> Service.</li>
+    <li><span>✓</span> Commit SHA tags ensure deterministic deployments and easy rollbacks.</li>
+    <li><span>✓</span> Zero-dependency Node.js server running as non-root in <code>node:22-alpine</code>.</li>
   </ul>
 </div>
 
@@ -490,12 +518,15 @@ footer {
     <span>Node.js</span>
     <span>Docker</span>
     <span>GitHub Actions</span>
+    <span>Trivy</span>
     <span>Docker Hub</span>
     <span>GHCR</span>
     <span>AWS ECR</span>
-    <span>AWS EC2</span>
+    <span>Helm</span>
+    <span>ArgoCD</span>
+    <span>Kubernetes</span>
   </div>
-  CI/CD Pipeline Architecture Demonstration
+  DevSecOps Multi-Registry &amp; ArgoCD GitOps Pipeline
 </footer>
 
 </div>
