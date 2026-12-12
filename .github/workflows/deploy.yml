@@ -1,32 +1,41 @@
 
-name: Node.js DevSecOps - Multi Registry EKS CI/CD
+name: Node.js DevSecOps - Multi Registry ArgoCD CI/CD
 
 on:
   push:
     branches:
       - main
     paths-ignore:
-      - 'k8s/deployment.yml'
+      - "helm/values.yaml"
 
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# ==========================================
+# GLOBAL CONFIGURATION
+# ==========================================
+
 env:
   IMAGE_NAME: gitaction-node
+  AWS_ACCOUNT_ID: "933605931518"
   AWS_REGION: ap-southeast-2
   AWS_ROLE_ARN: arn:aws:iam::933605931518:role/GitHubActions-EKS-Deploy
   ECR_REGISTRY: 933605931518.dkr.ecr.ap-southeast-2.amazonaws.com
   ECR_REPOSITORY: gitaction-node
 
+# Prevent overlapping production deployments.
 concurrency:
   group: gitaction-node-production
   cancel-in-progress: false
 
 jobs:
 
-  # 0. SOURCE CODE SECURITY
+  # ==========================================
+  # JOB 0: SOURCE CODE SECURITY
+  # ==========================================
+
   code-security:
     name: 0 - ESLint, Tests and Trivy FS
     runs-on: ubuntu-latest
@@ -44,13 +53,11 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Run Tests
+      - name: Run Application Tests
         run: npm test
 
       - name: Run ESLint
-        run: |
-          npm run lint
-          npm run lint -- --format json --output-file eslint-report.json
+        run: npm run lint
 
       - name: Trivy Filesystem Scan
         uses: aquasecurity/trivy-action@v0.36.0
@@ -60,22 +67,14 @@ jobs:
           scanners: vuln,misconfig,secret
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          format: json
-          output: trivy-fs-report.json
-          exit-code: '0'
+          format: table
+          exit-code: '1'
 
-      - name: Upload Code Security Reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: code-security-reports
-          path: |
-            eslint-report.json
-            trivy-fs-report.json
-          if-no-files-found: ignore
-          retention-days: 7
 
-  # 1. BUILD DOCKER IMAGE
+  # ==========================================
+  # JOB 1: BUILD DOCKER IMAGE
+  # ==========================================
+
   build:
     name: 1 - Build Docker Image
     needs: code-security
@@ -93,25 +92,32 @@ jobs:
         run: |
           APP_VERSION=$(node -p "require('./package.json').version")
           echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Application Version: $APP_VERSION"
 
       - name: Build Docker Image
         run: |
           docker build \
             -t $IMAGE_NAME:${{ github.sha }} \
             -t $IMAGE_NAME:${{ steps.version.outputs.app_version }} \
-            -t $IMAGE_NAME:latest .
+            -t $IMAGE_NAME:latest \
+            .
 
       - name: Save Docker Image
-        run: docker save $IMAGE_NAME:${{ github.sha }} -o image.tar
+        run: |
+          docker save $IMAGE_NAME:${{ github.sha }} -o image.tar
 
-      - name: Upload Docker Image
+      - name: Upload Docker Image Artifact
         uses: actions/upload-artifact@v4
         with:
           name: node-docker-image
           path: image.tar
           retention-days: 7
 
-  # 2. TRIVY IMAGE SECURITY
+
+  # ==========================================
+  # JOB 2: TRIVY DOCKER IMAGE SCAN
+  # ==========================================
+
   image-security:
     name: 2 - Trivy Docker Image Scan
     needs: build
@@ -134,31 +140,26 @@ jobs:
           scanners: vuln
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          format: json
-          output: trivy-image-report.json
+          format: table
           exit-code: '0'
 
-      - name: Upload Image Security Report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: image-security-report
-          path: trivy-image-report.json
-          if-no-files-found: ignore
-          retention-days: 7
 
-  # 3. DOCKER HUB
+  # ==========================================
+  # JOB 3: DOCKER HUB PUSH
+  # ==========================================
+
   push-dockerhub:
     name: 3 - Push to Docker Hub
     needs: [build, image-security]
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download Docker Image
+        uses: actions/download-artifact@v4
         with:
           name: node-docker-image
 
-      - name: Load Image
+      - name: Load Docker Image
         run: docker load -i image.tar
 
       - name: Login to Docker Hub
@@ -167,7 +168,7 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Push Image
+      - name: Push to Docker Hub
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           APP_VERSION: ${{ needs.build.outputs.app_version }}
@@ -182,9 +183,13 @@ jobs:
           docker push "$IMAGE:$APP_VERSION"
           docker push "$IMAGE:latest"
 
-  # 4. GITHUB CONTAINER REGISTRY
+
+  # ==========================================
+  # JOB 4: GITHUB CONTAINER REGISTRY
+  # ==========================================
+
   push-ghcr:
-    name: 4 - Push to GHCR
+    name: 4 - Push to GitHub Container Registry
     needs: [build, image-security]
     runs-on: ubuntu-latest
 
@@ -193,11 +198,12 @@ jobs:
       packages: write
 
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download Docker Image
+        uses: actions/download-artifact@v4
         with:
           name: node-docker-image
 
-      - name: Load Image
+      - name: Load Docker Image
         run: docker load -i image.tar
 
       - name: Login to GHCR
@@ -207,7 +213,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push Image
+      - name: Push to GHCR
         env:
           APP_VERSION: ${{ needs.build.outputs.app_version }}
         run: |
@@ -221,7 +227,11 @@ jobs:
           docker push "$IMAGE:$APP_VERSION"
           docker push "$IMAGE:latest"
 
-  # 5. AMAZON ECR
+
+  # ==========================================
+  # JOB 5: AMAZON ECR PUSH (OIDC)
+  # ==========================================
+
   push-ecr:
     name: 5 - Push to Amazon ECR
     needs: [build, image-security]
@@ -232,23 +242,24 @@ jobs:
       id-token: write
 
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download Docker Image
+        uses: actions/download-artifact@v4
         with:
           name: node-docker-image
 
-      - name: Load Image
+      - name: Load Docker Image
         run: docker load -i image.tar
 
-      - name: Configure AWS Credentials
+      - name: Configure AWS Credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ env.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Login to ECR
+      - name: Login to Amazon ECR
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Push Image
+      - name: Push to Amazon ECR
         env:
           APP_VERSION: ${{ needs.build.outputs.app_version }}
         run: |
@@ -262,10 +273,14 @@ jobs:
           docker push "$IMAGE:$APP_VERSION"
           docker push "$IMAGE:latest"
 
-  # 6. UPDATE GITOPS MANIFEST
-  update-manifest:
-    name: 6 - Update Kubernetes Image Tag for Argo CD
-    needs: push-ecr
+
+  # ==========================================
+  # JOB 6: UPDATE HELM VALUES FOR ARGOCD
+  # ==========================================
+
+  update-helm:
+    name: 6 - Update Helm Values (ArgoCD)
+    needs: [push-dockerhub, push-ghcr, push-ecr]
     runs-on: ubuntu-latest
 
     permissions:
@@ -276,32 +291,26 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: main
-          fetch-depth: 0
 
-      - name: Update Deployment Image
+      - name: Update Image in helm/values.yaml
         env:
-          IMAGE_TAG: ${{ github.sha }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          sed -i "s|^  repository:.*|  repository: \"$DOCKERHUB_USERNAME/$IMAGE_NAME\"|" helm/values.yaml
+          sed -i 's/^  tag:.*/  tag: "${{ github.sha }}"/' helm/values.yaml
+          grep -n -E "repository:|tag:" helm/values.yaml
 
-          sed -i "s|image: .*|image: $IMAGE|" k8s/deployment.yml
-
-          echo "Updated Kubernetes image to:"
-          grep "image:" k8s/deployment.yml
-
-      - name: Commit and Push Manifest
-        env:
-          IMAGE_TAG: ${{ github.sha }}
+      - name: Commit and Push Updated Values
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add k8s/deployment.yml
-
+          git add helm/values.yaml
           if git diff --cached --quiet; then
-            echo "No manifest changes."
+            echo "No changes in helm/values.yaml"
             exit 0
           fi
 
-          git commit -m "Update GitOps image to $IMAGE_TAG"
+          git commit -m "chore(helm): update image tag to ${{ github.sha }} [skip ci]"
+          git pull --rebase origin main
           git push origin main
