@@ -1,8 +1,8 @@
 replicaCount: 1
 
 image:
-  repository: vijaykardak/gitaction-node
-  tag: "latest"
+  repository: "vijaykardak/gitaction-node"
+  tag: "afbb763291ceb6ac4e47521294e61bbbbe674761"
   pullPolicy: IfNotPresent
 
 service:
