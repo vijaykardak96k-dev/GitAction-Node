@@ -261,49 +261,55 @@ jobs:
           docker push "$IMAGE:latest"
 
   # 6. UPDATE HELM VALUES FOR ARGOCD
+  
+  # 6. UPDATE HELM VALUES IN SEPARATE GITOPS REPOSITORY
   update-helm:
     name: 6 - Update Helm Values (ArgoCD)
     needs: [push-dockerhub, push-ghcr, push-ecr]
     runs-on: ubuntu-latest
 
-    permissions:
-      contents: write
-
     steps:
-      - name: Checkout Repository
+      - name: Checkout Helm Repository
         uses: actions/checkout@v4
         with:
+          repository: vijaykardak96k-dev/helm-node
           ref: main
-          fetch-depth: 0
+          token: ${{ secrets.HELM_REPO_TOKEN }}
+          path: helm-repo
 
-      - name: Update Image in helm/values.yaml
+      - name: Update Helm Image
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
           IMAGE="$DOCKERHUB_USERNAME/$IMAGE_NAME"
 
+          cd helm-repo
+
           sed -i "s|^  repository:.*|  repository: \"$IMAGE\"|" helm/values.yaml
           sed -i "s|^  tag:.*|  tag: \"$IMAGE_TAG\"|" helm/values.yaml
 
-          echo "Updated Helm image:"
-          grep -n -E "repository:|tag:" helm/values.yaml
+          echo "Updated Helm configuration:"
+          cat helm/values.yaml
 
-      - name: Commit and Push Updated Values
+      - name: Commit and Push Helm Changes
         env:
           IMAGE_TAG: ${{ github.sha }}
         run: |
+          cd helm-repo
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git add helm/values.yaml
 
           if git diff --cached --quiet; then
-            echo "No changes in helm/values.yaml"
+            echo "No changes to Helm values"
             exit 0
           fi
 
-          git commit -m "chore(helm): update image tag to $IMAGE_TAG [skip ci]"
+          git commit -m "chore(helm): update image to $IMAGE_TAG"
 
           git pull --rebase origin main
           git push origin main
+
